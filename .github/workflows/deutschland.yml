@@ -1,10 +1,18 @@
-name: Parkdaten Deutschland testen
+name: Parkdaten Deutschland aktualisieren
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 1'
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   generate:
@@ -47,9 +55,63 @@ jobs:
           set -o pipefail
           python3 verify.py parkdaten | tee "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - name: Datenbestand absichern
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          data = json.loads(
+              Path("parkdaten/manifest.json").read_text()
+          )
+
+          assert data["count"] >= 750000, "Zu wenige Parkobjekte"
+          assert len(data["tiles"]) >= 4000, "Zu wenige Kacheln"
+          assert not data["missing"], "Fehlende Geometrien"
+
+          for tile in data["tiles"]:
+              assert Path(f"parkdaten/{tile}.json").is_file(), tile
+
+          print("Deutschland-Datenbestand erfolgreich geprueft")
+          PY
+
+      - name: GitHub Pages vorbereiten
+        uses: actions/configure-pages@v5
+
+      - name: Startseite und Lizenzhinweis erstellen
+        run: |
+          cat > parkdaten/index.html <<'EOF'
+          <!DOCTYPE html>
+          <html lang="de">
+          <meta charset="utf-8">
+          <title>Parkdaten Deutschland</title>
+          <h1>Parkdaten Deutschland</h1>
+          <p>Datenversorgung für Tanken &amp; Parken.</p>
+          <p>Automatische wöchentliche Aktualisierung.</p>
+          <p>Quelle: Geofabrik /
+          <a href="https://www.openstreetmap.org/copyright">
+          OpenStreetMap-Mitwirkende</a>.</p>
+          <p>Datenlizenz:
+          <a href="https://opendatacommons.org/licenses/odbl/1-0/">
+          ODbL 1.0</a>.</p>
+          <p><a href="manifest.json">Datenverzeichnis</a></p>
+          </html>
+          EOF
+
+      - name: Parkdaten fuer Pages bereitstellen
+        uses: actions/upload-pages-artifact@v3
         with:
-          name: parkdaten-deutschland
           path: parkdaten/
-          if-no-files-found: error
-          retention-days: 7
+
+  deploy:
+    needs: generate
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Parkdaten veroeffentlichen
+        id: deployment
+        uses: actions/deploy-pages@v4
