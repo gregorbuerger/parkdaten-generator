@@ -1,0 +1,107 @@
+name: Overture Adresstest Kempten
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  adresstest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Python vorbereiten
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Overture installieren
+        run: pip install overturemaps
+
+      - name: Adressdaten Kempten herunterladen
+        run: |
+          overturemaps download \
+            --bbox=10.27,47.69,10.36,47.76 \
+            --type=address \
+            -f geojson \
+            -o kempten.geojson
+
+      - name: Mozartstrasse untersuchen
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import unicodedata
+          from pathlib import Path
+          from collections import Counter
+
+          def normalize(value):
+              return unicodedata.normalize(
+                  "NFKC", str(value or "")
+              ).casefold().replace(" ", "")
+
+          path = Path("kempten.geojson")
+          data = json.loads(path.read_text())
+          features = data["features"]
+
+          matches = []
+          sources = Counter()
+
+          for feature in features:
+              p = feature.get("properties") or {}
+
+              for source in p.get("sources") or []:
+                  sources[str(source.get("dataset", "unknown"))] += 1
+
+              street = normalize(p.get("street"))
+
+              if street in ("mozartstrasse", "mozartstr."):
+                  matches.append(feature)
+
+          target = [
+              f for f in matches
+              if str(f["properties"].get("number", "")).strip() == "2"
+          ]
+
+          lines = [
+              "# Overture Adresstest Kempten",
+              "",
+              f"Adressobjekte im Testgebiet: {len(features)}",
+              f"Dateigroesse: {path.stat().st_size:,} Bytes",
+              f"Adressen Mozartstrasse: {len(matches)}",
+              "",
+              "## Mozartstrasse 2",
+              "",
+              "GEFUNDEN" if target else "NICHT GEFUNDEN",
+              "",
+              "## Gefundene Hausnummern",
+              ""
+          ]
+
+          for feature in sorted(
+              matches,
+              key=lambda f: str(f["properties"].get("number", ""))
+          ):
+              p = feature["properties"]
+              coords = feature.get("geometry", {}).get("coordinates")
+              lines.append(
+                  f"- Hausnummer: {p.get('number')} | "
+                  f"PLZ: {p.get('postcode')} | "
+                  f"Koordinaten: {coords} | "
+                  f"Quellen: {json.dumps(p.get('sources'), ensure_ascii=False)}"
+              )
+
+          lines.extend(["", "## Datenquellen", ""])
+
+          for source, count in sources.most_common():
+              lines.append(f"- {source}: {count}")
+
+          report = "\n".join(lines)
+          print(report)
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(report + "\n")
+
+          PY
