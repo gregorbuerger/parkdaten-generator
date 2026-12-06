@@ -1,0 +1,27 @@
+name: Parkdaten Schwaben testen
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Osmium installieren
+        run: sudo apt-get update && sudo apt-get install -y osmium-tool
+      - name: Testdatensatz pruefen
+        run: python3 generate.py test.osm test-output
+      - name: Geofabrik herunterladen
+        run: curl --fail --location --retry 2 --max-time 600 -o schwaben.osm.pbf https://download.geofabrik.de/europe/germany/bayern/schwaben-latest.osm.pbf
+      - name: Parkdaten erzeugen
+        run: python3 generate.py schwaben.osm.pbf parkdaten
+      - name: Ergebnisse pruefen
+        run: python3 verify.py parkdaten | tee "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parkdaten-schwaben
+          path: parkdaten/
+          if-no-files-found: error
+          retention-days: 7
