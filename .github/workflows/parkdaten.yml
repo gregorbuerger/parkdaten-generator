@@ -15,7 +15,7 @@ concurrency:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v4
@@ -30,16 +30,20 @@ jobs:
 
       - name: Geofabrik herunterladen
         run: |
-          curl -4 \
-            --fail \
-            --location \
-            --retry 3 \
-            --retry-all-errors \
-            --retry-delay 10 \
-            --connect-timeout 30 \
-            --max-time 600 \
-            -o schwaben.osm.pbf \
-            https://download.geofabrik.de/europe/germany/bayern/schwaben/schwaben-latest.osm.pbf
+          for attempt in 1 2 3; do
+            if curl -4 \
+              --fail \
+              --location \
+              --continue-at - \
+              --connect-timeout 30 \
+              --max-time 3600 \
+              -o schwaben.osm.pbf \
+              https://download.geofabrik.de/europe/germany/bayern/schwaben/schwaben-latest.osm.pbf; then
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1
 
       - name: Parkdaten erzeugen
         run: python3 generate.py schwaben.osm.pbf parkdaten
@@ -61,10 +65,10 @@ jobs:
           <title>Parkdaten Schwaben</title>
           <h1>Parkdaten Schwaben</h1>
           <p>Datenversorgung für Tanken &amp; Parken.</p>
-          <p>Quelle: Geofabrik / 
+          <p>Quelle: Geofabrik /
           <a href="https://www.openstreetmap.org/copyright">
           OpenStreetMap-Mitwirkende</a>.</p>
-          <p>Datenlizenz: 
+          <p>Datenlizenz:
           <a href="https://opendatacommons.org/licenses/odbl/1-0/">
           ODbL 1.0</a>.</p>
           </html>
