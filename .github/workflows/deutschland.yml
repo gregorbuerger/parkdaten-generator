@@ -1,0 +1,55 @@
+name: Parkdaten Deutschland testen
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Osmium installieren
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y osmium-tool
+
+      - name: Testdatensatz pruefen
+        run: python3 generate.py test.osm test-output
+
+      - name: Deutschland-Daten herunterladen
+        run: |
+          for attempt in 1 2 3; do
+            if curl -4 \
+              --fail \
+              --location \
+              --continue-at - \
+              --connect-timeout 30 \
+              --max-time 14400 \
+              -o germany.osm.pbf \
+              https://download.geofabrik.de/europe/germany-latest.osm.pbf; then
+              exit 0
+            fi
+            sleep 30
+          done
+          exit 1
+
+      - name: Parkdaten erzeugen
+        run: python3 generate.py germany.osm.pbf parkdaten
+
+      - name: Ergebnisse pruefen
+        run: |
+          set -o pipefail
+          python3 verify.py parkdaten | tee "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parkdaten-deutschland
+          path: parkdaten/
+          if-no-files-found: error
+          retention-days: 7
