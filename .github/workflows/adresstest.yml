@@ -1,4 +1,4 @@
-name: Overture Adresstest Kempten
+name: Overture Adressdaten Vergleichstest
 
 on:
   workflow_dispatch:
@@ -18,90 +18,109 @@ jobs:
           python-version: '3.12'
 
       - name: Overture installieren
-        run: pip install overturemaps
-
-      - name: Adressdaten Kempten herunterladen
         run: |
-          overturemaps download \
-            --bbox=10.27,47.69,10.36,47.76 \
-            --type=address \
-            -f geojson \
-            -o kempten.geojson
+          pip install overturemaps
+          pip show overturemaps
+          overturemaps download --help
 
-      - name: Mozartstrasse untersuchen
+      - name: Adressdaten vergleichen
         run: |
           python3 - <<'PY'
           import json
           import os
-          import unicodedata
+          import subprocess
           from pathlib import Path
           from collections import Counter
 
-          def normalize(value):
-              return unicodedata.normalize(
-                  "NFKC", str(value or "")
-              ).casefold().replace(" ", "")
+          cities = {
+              "Kempten": "10.27,47.69,10.36,47.76",
+              "Muenchen": "11.53,48.10,11.62,48.17",
+              "Berlin": "13.36,52.48,13.45,52.55",
+              "Hamburg": "9.95,53.52,10.04,53.59",
+              "Paris": "2.30,48.82,2.39,48.89"
+          }
 
-          path = Path("kempten.geojson")
-          data = json.loads(path.read_text())
-          features = data["features"]
+          report = ["# Overture Adressdaten Vergleichstest", ""]
 
-          matches = []
-          sources = Counter()
+          for city, bbox in cities.items():
+              print(f"\nTeste {city}", flush=True)
 
-          for feature in features:
-              p = feature.get("properties") or {}
+              path = Path(f"{city}.geojson")
 
-              for source in p.get("sources") or []:
-                  sources[str(source.get("dataset", "unknown"))] += 1
+              result = subprocess.run([
+                  "overturemaps", "download",
+                  f"--bbox={bbox}",
+                  "--type=address",
+                  "-f", "geojson",
+                  "-o", str(path)
+              ], capture_output=True, text=True)
 
-              street = normalize(p.get("street"))
+              print(result.stdout)
+              print(result.stderr)
 
-              if street in ("mozartstrasse", "mozartstr."):
-                  matches.append(feature)
+              report.append(f"## {city}")
 
-          target = [
-              f for f in matches
-              if str(f["properties"].get("number", "")).strip() == "2"
-          ]
+              if result.returncode != 0:
+                  report.append(
+                      f"Downloadfehler: {result.returncode}"
+                  )
+                  continue
 
-          lines = [
-              "# Overture Adresstest Kempten",
-              "",
-              f"Adressobjekte im Testgebiet: {len(features)}",
-              f"Dateigroesse: {path.stat().st_size:,} Bytes",
-              f"Adressen Mozartstrasse: {len(matches)}",
-              "",
-              "## Mozartstrasse 2",
-              "",
-              "GEFUNDEN" if target else "NICHT GEFUNDEN",
-              "",
-              "## Gefundene Hausnummern",
-              ""
-          ]
+              try:
+                  data = json.loads(path.read_text())
+                  features = data["features"]
+              except Exception as error:
+                  report.append(f"Dateifehler: {error}")
+                  continue
 
-          for feature in sorted(
-              matches,
-              key=lambda f: str(f["properties"].get("number", ""))
-          ):
-              p = feature["properties"]
-              coords = feature.get("geometry", {}).get("coordinates")
-              lines.append(
-                  f"- Hausnummer: {p.get('number')} | "
-                  f"PLZ: {p.get('postcode')} | "
-                  f"Koordinaten: {coords} | "
-                  f"Quellen: {json.dumps(p.get('sources'), ensure_ascii=False)}"
+              sources = Counter()
+
+              for feature in features:
+                  p = feature.get("properties") or {}
+
+                  for source in p.get("sources") or []:
+                      sources[source.get("dataset", "unknown")] += 1
+
+              report.append(f"Adressobjekte: {len(features)}")
+              report.append(
+                  f"Dateigroesse: {path.stat().st_size:,} Bytes"
               )
 
-          lines.extend(["", "## Datenquellen", ""])
+              for source, count in sources.most_common():
+                  report.append(f"- Quelle {source}: {count}")
 
-          for source, count in sources.most_common():
-              lines.append(f"- {source}: {count}")
+              if features:
+                  example = features[0].get("properties")
+                  report.append(
+                      "Beispieldatensatz: " +
+                      json.dumps(example, ensure_ascii=False)
+                  )
 
-          report = "\n".join(lines)
-          print(report)
+              if city == "Kempten":
+                  matches = []
+
+                  for feature in features:
+                      p = feature.get("properties") or {}
+                      street = str(p.get("street") or "")
+                      street = street.casefold().replace(" ", "")
+
+                      if street == "mozartstrasse":
+                          matches.append(feature)
+
+                  report.append(
+                      f"Mozartstrasse: {len(matches)} Adressen"
+                  )
+
+                  for feature in matches:
+                      report.append(
+                          json.dumps(feature, ensure_ascii=False)
+                      )
+
+              report.append("")
+
+          output = "\n".join(report)
+          print(output)
 
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              f.write(report + "\n")
-
+              f.write(output + "\n")
           PY
